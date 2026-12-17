@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Env Drift Sentinel — Multi-Environment Config &amp; Secret Guard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">ENV DRIFT SENTINEL</span>
+      <span class="topbar-sep">/</span>
+      <span class="topbar-sub">.NET 8 · CONFIG &amp; SECRET GUARD</span>
+    </div>
+    <div class="topbar-right">
+      <span id="storageBadge" class="meta-pill">Storage: checking…</span>
+      <button id="motionToggle" class="ghost-btn" type="button" aria-pressed="false">Motion: On</button>
+    </div>
+  </header>
+
+  <section class="masthead">
+    <div class="masthead-copy">
+      <div class="eyebrow">RELEASE CONFIGURATION AUDIT · .ENV &amp; APPSETTINGS.JSON</div>
+      <h1>Catch missing keys, leaked secrets, and prod footguns before deploy.</h1>
+      <p class="lead">
+        Compare <code>.env.example</code>, Staging, and Production side by side. Detects regex &amp; Shannon-entropy secret leaks, missing required variables, TLS omissions, and generates masked deployment patches.
+      </p>
+    </div>
+    <div class="verdict-panel" id="verdictPanel">
+      <div class="verdict-caption">RELEASE GATE VERDICT</div>
+      <div class="verdict-stamp verdict-neutral" id="verdictStamp">READY</div>
+      <div class="verdict-project" id="verdictProject">Select a scenario or paste configs to scan</div>
+      <div class="kpi-strip">
+        <div class="kpi-cell">
+          <span class="kpi-label">KEYS</span>
+          <span class="kpi-value" id="kpiTotal">0</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">LEAKS</span>
+          <span class="kpi-value kpi-critical" id="kpiLeaks">0</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">MISSING</span>
+          <span class="kpi-value kpi-critical" id="kpiMissing">0</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">DRIFT</span>
+          <span class="kpi-value kpi-warn" id="kpiDrift">0</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">STRAY</span>
+          <span class="kpi-value" id="kpiUndoc">0</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <aside class="rail">
+      <div class="rail-section">
+        <div class="rail-header">
+          <span class="rail-title">SCENARIOS</span>
+          <span class="rail-count" id="presetCount">4 PRESETS</span>
+        </div>
+        <div id="presetList" class="preset-list"></div>
+      </div>
+
+      <div class="rail-section">
+        <label class="field-label" for="projectLabel">PROJECT / RELEASE LABEL</label>
+        <input id="projectLabel" class="text-input" type="text" value="MY/SG E-Invoice Prod Release" placeholder="e.g. billing-api-v2.4" />
+        <button id="scanBtn" class="primary-btn" type="button">
+          <span>Scan drift</span>
+          <kbd>⌘↵</kbd>
+        </button>
+        <p class="rail-hint">
+          Values marked sensitive are automatically masked in findings, matrix rows, and exported patches.
+        </p>
+      </div>
+    </aside>
+
+    <section class="stage">
+      <nav class="tab-bar" role="tablist" aria-label="Audit views">
+        <button class="tab-btn active" data-tab="findings" role="tab" aria-selected="true">Findings <span class="tab-badge" id="badgeFindings">0</span></button>
+        <button class="tab-btn" data-tab="matrix" role="tab" aria-selected="false">Drift matrix <span class="tab-badge" id="badgeMatrix">0</span></button>
+        <button class="tab-btn" data-tab="editor" role="tab" aria-selected="false">Config editor</button>
+        <button class="tab-btn" data-tab="patches" role="tab" aria-selected="false">Deploy patch</button>
+        <button class="tab-btn" data-tab="history" role="tab" aria-selected="false">Audit log <span class="tab-badge" id="badgeHistory">0</span></button>
+      </nav>
+
+      <div class="tab-panel active" id="panel-findings" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Security &amp; Release Findings</h2>
+            <p class="panel-desc">Ordered by severity: critical blockers first, followed by drift warnings and undocumented stray keys.</p>
+          </div>
+          <div class="filter-row" id="severityFilters">
+            <button class="filter-chip active" data-sev="all" type="button">All</button>
+            <button class="filter-chip" data-sev="critical" type="button">Critical</button>
+            <button class="filter-chip" data-sev="warning" type="button">Warning</button>
+            <button class="filter-chip" data-sev="info" type="button">Info</button>
+          </div>
+        </div>
+        <div id="findingsList" class="findings-list"></div>
+      </div>
+
+      <div class="tab-panel" id="panel-matrix" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Environment Parity Matrix</h2>
+            <p class="panel-desc">Flattened key alignment across <code>.env.example</code>, Staging, and Production. Nested JSON keys use <code>__</code> notation.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>KEY</th>
+                <th>STATUS</th>
+                <th>TEMPLATE (.ENV.EXAMPLE)</th>
+                <th>STAGING</th>
+                <th>PRODUCTION</th>
+              </tr>
+            </thead>
+            <tbody id="matrixBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-editor" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Multi-Environment Config Inputs</h2>
+            <p class="panel-desc">Paste standard <code>.env</code> files or nested ASP.NET Core <code>appsettings.json</code> documents, then press <code>⌘↵</code> to re-audit.</p>
+          </div>
+          <button id="editorScanBtn" class="secondary-btn" type="button">Run scan now</button>
+        </div>
+        <div class="editor-grid">
+          <div class="editor-col">
+            <div class="editor-label">
+              <span>01 / TEMPLATE</span>
+              <span class="editor-tag">.env.example</span>
+            </div>
+            <textarea id="inputTemplate" class="code-area" spellcheck="false"></textarea>
+          </div>
+          <div class="editor-col">
+            <div class="editor-label">
+              <span>02 / STAGING</span>
+              <span class="editor-tag">pre-prod</span>
+            </div>
+            <textarea id="inputStaging" class="code-area" spellcheck="false"></textarea>
+          </div>
+          <div class="editor-col">
+            <div class="editor-label">
+              <span>03 / PRODUCTION</span>
+              <span class="editor-tag">live target</span>
+            </div>
+            <textarea id="inputProduction" class="code-area" spellcheck="false"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-patches" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Masked Deployment Patches</h2>
+            <p class="panel-desc">Ready-to-paste snippets for missing Production keys with sensitive entries safely replaced by vault placeholders.</p>
+          </div>
+        </div>
+        <div class="patch-stack">
+          <div class="patch-block">
+            <div class="patch-head">
+              <span>.ENV PATCH</span>
+              <button class="copy-btn" data-copy="patchDotEnv" type="button">Copy</button>
+            </div>
+            <pre id="patchDotEnv" class="code-pre"></pre>
+          </div>
+          <div class="patch-block">
+            <div class="patch-head">
+              <span>DOCKER / DOKPLOY -E FLAGS</span>
+              <button class="copy-btn" data-copy="patchDocker" type="button">Copy</button>
+            </div>
+            <pre id="patchDocker" class="code-pre"></pre>
+          </div>
+          <div class="patch-block">
+            <div class="patch-head">
+              <span>APPSETTINGS.JSON SNIPPET</span>
+              <button class="copy-btn" data-copy="patchJson" type="button">Copy</button>
+            </div>
+            <pre id="patchJson" class="code-pre"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-history" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Persisted Audit History</h2>
+            <p class="panel-desc">Recent scans recorded in PostgreSQL schema <code>env_drift_sentinel.drift_audits</code> (or in-memory fallback when offline).</p>
+          </div>
+          <button id="refreshHistoryBtn" class="secondary-btn" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>TIMESTAMP (UTC)</th>
+                <th>PROJECT / RELEASE</th>
+                <th>VERDICT</th>
+                <th>KEYS</th>
+                <th>LEAKS</th>
+                <th>MISSING</th>
+                <th>DRIFT</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
